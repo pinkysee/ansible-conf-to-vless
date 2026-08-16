@@ -1,0 +1,513 @@
+---
+# ==========================================================
+#  Ansible Playbook — Hardened Server Deployment
+# ==========================================================
+
+- name: Deploy hardened server
+  hosts: all
+  become: true
+  vars_files:
+    - vars.yml
+
+  # ========================================
+  #  HANDLERS
+  # ========================================
+  handlers:
+    - name: restart sshd
+      ansible.builtin.systemd:
+        name: sshd
+        state: restarted
+
+    - name: reload sysctl
+      ansible.builtin.command: sysctl --system
+      changed_when: true
+
+    - name: restart nftables
+      ansible.builtin.systemd:
+        name: nftables
+        state: restarted
+        enabled: true
+
+    - name: restart docker
+      ansible.builtin.systemd:
+        name: docker
+        state: restarted
+
+    - name: reload nginx
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+
+    - name: restart nginx
+      ansible.builtin.systemd:
+        name: nginx
+        state: restarted
+
+    - name: restart fail2ban
+      ansible.builtin.systemd:
+        name: fail2ban
+        state: restarted
+
+  tasks:
+    # ========================================
+    #  BASE — Hardening and Base Configuration
+    # ========================================
+
+    - name: "[base] Create admin user"
+      ansible.builtin.user:
+        name: "{{ admin_user }}"
+        shell: "{{ admin_user_shell }}"
+        groups: sudo
+        append: true
+        create_home: true
+      tags: [base]
+
+    - name: "[base] Allow admin user passwordless sudo"
+      ansible.builtin.copy:
+        content: "{{ admin_user }} ALL=(ALL) NOPASSWD:ALL\n"
+        dest: "/etc/sudoers.d/{{ admin_user }}"
+        mode: "0440"
+        validate: "visudo -cf %s"
+      tags: [base]
+
+    - name: "[base] Deploy SSH public key"
+      ansible.posix.authorized_key:
+        user: "{{ admin_user }}"
+        key: "{{ ssh_public_key }}"
+        state: present
+        exclusive: false
+      tags: [base]
+
+    - name: "[base] Update apt cache and upgrade"
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: dist
+        cache_valid_time: 3600
+      tags: [base]
+
+    - name: "[base] Install base packages"
+      ansible.builtin.apt:
+        name:
+          - curl
+          - wget
+          - jq
+          - whois
+          - htop
+          - unattended-upgrades
+          - apt-transport-https
+          - ca-certificates
+          - gnupg
+          - lsb-release
+          - python3-pip
+          - cron
+        state: present
+      tags: [base]
+
+    - name: "[base] Disable and remove UFW"
+      ansible.builtin.apt:
+        name: ufw
+        state: absent
+        purge: true
+      tags: [base]
+
+    - name: "[base] Deploy sysctl hardening"
+      ansible.builtin.template:
+        src: templates/sysctl.conf.j2
+        dest: /etc/sysctl.d/99-hardening.conf
+        mode: "0644"
+      notify: reload sysctl
+      tags: [base]
+
+    - name: "[base] Deploy SSH config"
+      ansible.builtin.template:
+        src: templates/sshd_config.j2
+        dest: /etc/ssh/sshd_config
+        mode: "0600"
+        validate: "/usr/sbin/sshd -t -f %s"
+      notify: restart sshd
+      tags: [base]
+
+    - name: "[base] Enable unattended-upgrades"
+      ansible.builtin.copy:
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+          APT::Periodic::AutocleanInterval "7";
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        mode: "0644"
+      tags: [base]
+
+    - name: "[base] Set timezone to UTC"
+      community.general.timezone:
+        name: UTC
+      tags: [base]
+
+    # ========================================
+    #  DOCKER — Docker CE & Compose Plugin
+    # ========================================
+
+    - name: "[docker] Create keyrings directory"
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+      tags: [docker]
+
+    - name: "[docker] Download Docker GPG key"
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+      tags: [docker]
+
+    - name: "[docker] Add Docker repository"
+      ansible.builtin.apt_repository:
+        repo: "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+        state: present
+        filename: docker
+      tags: [docker]
+
+    - name: "[docker] Install Docker packages"
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+      tags: [docker]
+
+    - name: "[docker] Deploy daemon.json"
+      ansible.builtin.copy:
+        content: |
+          {
+            "iptables": false,
+            "log-driver": "json-file",
+            "log-opts": {
+              "max-size": "10m",
+              "max-file": "3"
+            },
+            "live-restore": true
+          }
+        dest: /etc/docker/daemon.json
+        mode: "0644"
+      notify: restart docker
+      tags: [docker]
+
+    - name: "[docker] Add admin user to docker group"
+      ansible.builtin.user:
+        name: "{{ admin_user }}"
+        groups: docker
+        append: true
+      tags: [docker]
+
+    - name: "[docker] Start and enable Docker"
+      ansible.builtin.systemd:
+        name: docker
+        state: started
+        enabled: true
+      tags: [docker]
+
+    # ========================================
+    #  NGINX — Reverse Proxy & Camouflage
+    # ========================================
+
+    - name: "[nginx] Install Nginx and headers-more module"
+      ansible.builtin.apt:
+        name:
+          - nginx
+          - libnginx-mod-http-headers-more-filter
+        state: present
+      tags: [nginx]
+
+    - name: "[nginx] Create camouflage directory"
+      ansible.builtin.file:
+        path: /var/www/camouflage
+        state: directory
+        mode: "0755"
+      tags: [nginx]
+
+    - name: "[nginx] Deploy camouflage index.html"
+      ansible.builtin.copy:
+        src: files/index.html
+        dest: /var/www/camouflage/index.html
+        mode: "0644"
+      tags: [nginx]
+
+    - name: "[nginx] Deploy main config"
+      ansible.builtin.template:
+        src: templates/nginx.conf.j2
+        dest: /etc/nginx/nginx.conf
+        mode: "0644"
+      notify: restart nginx
+      tags: [nginx]
+
+    - name: "[nginx] Remove default site"
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      tags: [nginx]
+
+    - name: "[nginx] Install Certbot"
+      ansible.builtin.apt:
+        name:
+          - certbot
+        state: present
+      tags: [nginx]
+
+    # Deploy HTTP-only config initially to obtain Let's Encrypt certificate
+    - name: "[nginx] Deploy HTTP-only site config (for certbot)"
+      ansible.builtin.copy:
+        content: |
+          server {
+              listen 80;
+              listen [::]:80;
+              server_name {{ domain }};
+              root /var/www/camouflage;
+              location /.well-known/acme-challenge/ { root /var/www/camouflage; }
+              location / { return 200 'OK'; add_header Content-Type text/plain; }
+          }
+        dest: "/etc/nginx/sites-available/{{ domain }}.conf"
+        mode: "0644"
+      tags: [nginx]
+
+    - name: "[nginx] Enable site"
+      ansible.builtin.file:
+        src: "/etc/nginx/sites-available/{{ domain }}.conf"
+        dest: "/etc/nginx/sites-enabled/{{ domain }}.conf"
+        state: link
+      tags: [nginx]
+
+    - name: "[nginx] Start and enable Nginx"
+      ansible.builtin.systemd:
+        name: nginx
+        state: started
+        enabled: true
+      tags: [nginx]
+
+    - name: "[nginx] Reload Nginx for HTTP config"
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+      tags: [nginx]
+
+    - name: "[nginx] Obtain Let's Encrypt certificate (webroot)"
+      ansible.builtin.command: >
+        certbot certonly --webroot
+        -w /var/www/camouflage
+        -d {{ domain }}
+        --email {{ certbot_email }}
+        --agree-tos
+        --non-interactive
+      args:
+        creates: "/etc/letsencrypt/live/{{ domain }}/fullchain.pem"
+      register: certbot_result
+      ignore_errors: true
+      tags: [nginx]
+
+    - name: "[nginx] Warning if certbot failed"
+      ansible.builtin.debug:
+        msg:
+          - "⚠ Certbot failed to obtain a certificate!"
+          - "  Ensure the A-record for {{ domain }} points to this server's IP."
+          - "  After fixing DNS, run: ansible-playbook playbook.yml --tags nginx"
+      when: certbot_result is failed
+      tags: [nginx]
+
+    # Deploy full SSL config only if certificate was successfully obtained
+    - name: "[nginx] Deploy full site config (SSL + Xray fallback)"
+      ansible.builtin.template:
+        src: templates/site.conf.j2
+        dest: "/etc/nginx/sites-available/{{ domain }}.conf"
+        mode: "0644"
+      notify: reload nginx
+      when: certbot_result is succeeded
+      tags: [nginx]
+
+    - name: "[nginx] Reload Nginx with SSL config"
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+      when: certbot_result is succeeded
+      tags: [nginx]
+
+    - name: "[nginx] Set up certbot renewal cron"
+      ansible.builtin.cron:
+        name: "Certbot renewal"
+        job: "certbot renew --quiet --deploy-hook 'systemctl reload nginx'"
+        hour: "3"
+        minute: "30"
+        weekday: "1"
+      tags: [nginx]
+
+    # ========================================
+    #  3X-UI — Xray Panel (Localhost only)
+    # ========================================
+
+    - name: "[xui] Create directories"
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0750"
+      loop:
+        - /opt/3x-ui
+        - /opt/3x-ui/db
+        - /opt/3x-ui/cert
+      tags: [xui]
+
+    - name: "[xui] Deploy docker-compose.yml"
+      ansible.builtin.template:
+        src: templates/docker-compose.yml.j2
+        dest: /opt/3x-ui/docker-compose.yml
+        mode: "0640"
+      tags: [xui]
+
+    - name: "[xui] Start 3X-UI container"
+      ansible.builtin.command:
+        cmd: docker compose up -d
+        chdir: /opt/3x-ui
+      changed_when: true
+      tags: [xui]
+
+    - name: "[xui] Wait for 3X-UI to start"
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ xui_port }}"
+        timeout: 30
+      tags: [xui]
+
+    # ========================================
+    #  FAIL2BAN — Brute-force Protection
+    # ========================================
+
+    - name: "[fail2ban] Install Fail2Ban"
+      ansible.builtin.apt:
+        name: fail2ban
+        state: present
+      tags: [fail2ban]
+
+    - name: "[fail2ban] Deploy jail config"
+      ansible.builtin.template:
+        src: templates/jail.local.j2
+        dest: /etc/fail2ban/jail.local
+        mode: "0644"
+      notify: restart fail2ban
+      tags: [fail2ban]
+
+    - name: "[fail2ban] Deploy nginx-probe filter"
+      ansible.builtin.copy:
+        content: |
+          [Definition]
+          failregex = ^<HOST> .* "(GET|POST|HEAD) .*(wp-login|wp-admin|phpmy|phpmyadmin|admin|\.env|\.git|shell|cgi-bin|setup|config|passwd|etc/shadow|actuator|wp-content).* HTTP/.*"$
+                      ^<HOST> .* "(GET|POST) / HTTP/.*" 444$
+                      ^<HOST> .* "(GET|POST|OPTIONS|PUT|DELETE) .* HTTP/.*" 400$
+          ignoreregex =
+        dest: /etc/fail2ban/filter.d/nginx-probe.conf
+        mode: "0644"
+      notify: restart fail2ban
+      tags: [fail2ban]
+
+    - name: "[fail2ban] Start and enable Fail2Ban"
+      ansible.builtin.systemd:
+        name: fail2ban
+        state: started
+        enabled: true
+      tags: [fail2ban]
+
+    # ========================================
+    #  FIREWALL — nftables & Blocklists
+    #  ⚠ IMPORTANT: Run this last to prevent lockouts!
+    # ========================================
+
+    # Apply handlers before firewall rules to ensure SSH restarts on the new port
+    - name: "[firewall] Flush handlers before firewall"
+      ansible.builtin.meta: flush_handlers
+      tags: [firewall]
+
+    - name: "[firewall] Install nftables"
+      ansible.builtin.apt:
+        name: nftables
+        state: present
+      tags: [firewall]
+
+    - name: "[firewall] Stop iptables services"
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop:
+        - iptables
+        - ip6tables
+      ignore_errors: true
+      tags: [firewall]
+
+    - name: "[firewall] Deploy nftables config"
+      ansible.builtin.template:
+        src: templates/nftables.conf.j2
+        dest: /etc/nftables.conf
+        mode: "0600"
+      notify: restart nftables
+      tags: [firewall]
+
+    - name: "[firewall] Enable nftables"
+      ansible.builtin.systemd:
+        name: nftables
+        state: started
+        enabled: true
+      tags: [firewall]
+
+    - name: "[firewall] Create blocklist directory"
+      ansible.builtin.file:
+        path: /opt/blocklists
+        state: directory
+        mode: "0750"
+      tags: [firewall]
+
+    - name: "[firewall] Deploy blocklist update script"
+      ansible.builtin.template:
+        src: templates/update-blocklists.sh.j2
+        dest: /opt/blocklists/update-blocklists.sh
+        mode: "0750"
+      tags: [firewall]
+
+    - name: "[firewall] Run initial blocklist update"
+      ansible.builtin.command: /opt/blocklists/update-blocklists.sh
+      changed_when: true
+      tags: [firewall]
+
+    - name: "[firewall] Set up blocklist cron"
+      ansible.builtin.cron:
+        name: "Update blocklists"
+        job: "/opt/blocklists/update-blocklists.sh >> /var/log/blocklist-update.log 2>&1"
+        minute: "{{ blocklist_cron.split(' ')[0] }}"
+        hour: "{{ blocklist_cron.split(' ')[1] }}"
+        day: "{{ blocklist_cron.split(' ')[2] }}"
+        month: "{{ blocklist_cron.split(' ')[3] }}"
+        weekday: "{{ blocklist_cron.split(' ')[4] }}"
+      tags: [firewall]
+
+    # ========================================
+    #  FINAL DEPLOYMENT SUMMARY
+    # ========================================
+
+    - name: "[info] Deployment summary"
+      ansible.builtin.debug:
+        msg:
+          - "============================================"
+          - "  Deployment Complete!"
+          - "============================================"
+          - "  SSH:   ssh -p {{ ssh_port }} {{ admin_user }}@{{ ansible_host }}"
+          - "  Panel: ssh -L {{ xui_port }}:127.0.0.1:{{ xui_port }} -p {{ ssh_port }} {{ admin_user }}@{{ ansible_host }}"
+          - "         → http://localhost:{{ xui_port }}"
+          - "  Site:  https://{{ domain }}"
+          - "============================================"
+          - "  3X-UI VLESS+gRPC Setup:"
+          - "    1. Add Inbound → VLESS, Listen: 127.0.0.1, Port: {{ xray_grpc_port }}"
+          - "    2. Transmission: grpc, Service Name: {{ xray_grpc_service }}"
+          - "    3. TLS: None (TLS is terminated by Nginx)"
+          - "  Traffic Flow: :443 → Nginx (TLS) → Xray (:{{ xray_grpc_port }})"
+          - "============================================"
+          - "  ⚠ Update ansible_port to {{ ssh_port }} in inventory.yml"
+          - "============================================"
+      tags: [always]

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Horizon Digital Solutions — Web Development & Cloud Consulting</title>
+    <meta name="description" content="Horizon Digital Solutions provides professional web development, cloud infrastructure, and digital consulting services.">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #333; line-height: 1.6; }
+        .container { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+
+        header { background: #1a1a2e; color: #fff; padding: 18px 0; }
+        header .container { display: flex; justify-content: space-between; align-items: center; }
+        .logo { font-size: 1.4em; font-weight: 700; letter-spacing: -0.5px; }
+        .logo span { color: #6c63ff; }
+        nav a { color: #ccc; text-decoration: none; margin-left: 28px; font-size: 0.95em; }
+        nav a:hover { color: #fff; }
+
+        .hero { background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%); color: #fff; padding: 100px 0 90px; text-align: center; }
+        .hero h1 { font-size: 2.6em; margin-bottom: 18px; font-weight: 700; }
+        .hero p { font-size: 1.15em; color: #b0b0c8; max-width: 600px; margin: 0 auto 35px; }
+        .btn { display: inline-block; padding: 14px 36px; background: #6c63ff; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 600; font-size: 1em; }
+        .btn:hover { background: #5a52d5; }
+
+        .services { padding: 80px 0; background: #f8f9fa; }
+        .services h2 { text-align: center; font-size: 2em; margin-bottom: 50px; }
+        .services-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 30px; }
+        .service-card { background: #fff; padding: 35px 30px; border-radius: 10px; box-shadow: 0 2px 15px rgba(0,0,0,0.06); }
+        .service-card h3 { font-size: 1.25em; margin-bottom: 12px; color: #1a1a2e; }
+        .service-card p { color: #666; font-size: 0.95em; }
+        .service-icon { font-size: 2em; margin-bottom: 15px; }
+
+        .about { padding: 70px 0; text-align: center; }
+        .about p { max-width: 700px; margin: 0 auto; color: #555; font-size: 1.05em; }
+
+        footer { background: #1a1a2e; color: #888; padding: 30px 0; text-align: center; font-size: 0.9em; }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="container">
+            <div class="logo">Horizon<span>DS</span></div>
+            <nav>
+                <a href="#services">Services</a>
+                <a href="#about">About</a>
+                <a href="mailto:info@example.com">Contact</a>
+            </nav>
+        </div>
+    </header>
+
+    <section class="hero">
+        <div class="container">
+            <h1>Digital Solutions for Modern Business</h1>
+            <p>We help companies build scalable web applications, migrate to the cloud, and optimize their digital infrastructure.</p>
+            <a href="mailto:info@example.com" class="btn">Get in Touch</a>
+        </div>
+    </section>
+
+    <section class="services" id="services">
+        <div class="container">
+            <h2>Our Services</h2>
+            <div class="services-grid">
+                <div class="service-card">
+                    <div class="service-icon">&#9729;</div>
+                    <h3>Cloud Infrastructure</h3>
+                    <p>Design and deployment of scalable cloud solutions on AWS, GCP, and Azure. Infrastructure as code, CI/CD pipelines, and monitoring.</p>
+                </div>
+                <div class="service-card">
+                    <div class="service-icon">&#9000;</div>
+                    <h3>Web Development</h3>
+                    <p>Full-stack development of modern web applications using React, Node.js, and Python. RESTful APIs and microservice architectures.</p>
+                </div>
+                <div class="service-card">
+                    <div class="service-icon">&#128274;</div>
+                    <h3>Security Consulting</h3>
+                    <p>Comprehensive security audits, penetration testing, and compliance consulting. Protecting your digital assets around the clock.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="about" id="about">
+        <div class="container">
+            <h2>About Us</h2>
+            <p>Founded in 2019, Horizon Digital Solutions is a team of experienced engineers and consultants dedicated to helping businesses thrive in the digital landscape. We combine technical expertise with a deep understanding of business needs.</p>
+        </div>
+    </section>
+
+    <footer>
+        <div class="container">
+            &copy; 2024 Horizon Digital Solutions. All rights reserved.
+        </div>
+    </footer>
+</body>
+</html>

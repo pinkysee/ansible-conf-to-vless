@@ -1,0 +1,32 @@
+# Managed by Ansible — Fail2Ban
+# ================================
+
+[DEFAULT]
+# Use nftables instead of iptables
+banaction = nftables-multiport
+banaction_allports = nftables-allports
+chain = input
+
+[sshd]
+enabled = true
+port = {{ ssh_port }}
+maxretry = {{ f2b_ssh_maxretry }}
+bantime = {{ f2b_ssh_bantime }}
+findtime = {{ f2b_ssh_findtime }}
+logpath = /var/log/auth.log
+
+[nginx-probe]
+enabled = true
+port = http,https
+filter = nginx-probe
+logpath = /var/log/nginx/access.log
+maxretry = {{ f2b_nginx_maxretry }}
+bantime = {{ f2b_nginx_bantime }}
+findtime = 600
+
+[nginx-http-auth]
+enabled = true
+port = http,https
+logpath = /var/log/nginx/error.log
+maxretry = 3
+bantime = 3600

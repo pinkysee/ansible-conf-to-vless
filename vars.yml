@@ -1,0 +1,44 @@
+---
+# ==========================================
+#  Core Server Configuration
+# ==========================================
+
+admin_user: deploy
+admin_user_shell: /bin/bash
+
+# --- SSH ---
+ssh_port: 22222
+ssh_public_key: ""
+
+# --- Domain & TLS ---
+domain: 
+certbot_email: ""
+
+# --- 3X-UI / Xray ---
+xui_port: 2053
+xui_bind: "127.0.0.1"
+xray_grpc_port: 2054
+xray_grpc_service: "grpc"
+
+# --- Nginx Backends ---
+# Add services behind Nginx here, then run playbook with --tags nginx
+nginx_backends: []
+
+# --- Nginx ---
+# Internal HTTPS port for camouflage site
+nginx_https_port: 8443
+
+# --- Firewall ---
+extra_open_ports: []
+
+# --- Blocklists ---
+blocklist_urls: []
+blocklist_asn_urls: []
+blocklist_cron: "0 */6 * * *"
+
+# --- Fail2Ban ---
+f2b_ssh_maxretry: 3
+f2b_ssh_bantime: 3600
+f2b_ssh_findtime: 600
+f2b_nginx_maxretry: 5
+f2b_nginx_bantime: 86400

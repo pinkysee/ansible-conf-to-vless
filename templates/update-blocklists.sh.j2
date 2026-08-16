@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Managed by Ansible — Blocklist Updater
+# =============================================
+set -euo pipefail
+
+LOG_PREFIX="[blocklist-update]"
+TMPDIR=$(mktemp -d)
+COMBINED_V4="${TMPDIR}/combined_v4.txt"
+COMBINED_V6="${TMPDIR}/combined_v6.txt"
+RAW="${TMPDIR}/raw.txt"
+
+cleanup() { rm -rf "${TMPDIR}"; }
+trap cleanup EXIT
+
+echo "${LOG_PREFIX} $(date '+%Y-%m-%d %H:%M:%S') — Update started"
+
+# --- Counters ---
+TOTAL_V4=0
+TOTAL_V6=0
+
+> "${RAW}"
+
+# --- Load IP/CIDR Lists ---
+{% for url in blocklist_urls %}
+echo "${LOG_PREFIX} Downloading: {{ url }}"
+if curl -sSfL --connect-timeout 15 --max-time 60 "{{ url }}" >> "${RAW}" 2>/dev/null; then
+    echo "${LOG_PREFIX}   OK"
+else
+    echo "${LOG_PREFIX}   ERROR downloading, skipping"
+fi
+{% endfor %}
+
+# --- Load ASN Lists and Resolve to CIDR ---
+{% for url in blocklist_asn_urls %}
+echo "${LOG_PREFIX} Downloading ASN: {{ url }}"
+ASN_FILE="${TMPDIR}/asn_list.txt"
+if curl -sSfL --connect-timeout 15 --max-time 60 "{{ url }}" > "${ASN_FILE}" 2>/dev/null; then
+    while IFS= read -r asn; do
+        # Strip whitespace, empty lines, and comments
+        asn=$(echo "${asn}" | tr -d '[:space:]')
+        [[ -z "${asn}" || "${asn}" == \#* ]] && continue
+
+        echo "${LOG_PREFIX}   Resolving ${asn}..."
+        whois -h whois.radb.net -- "-i origin ${asn}" 2>/dev/null \
+            | grep -E "^route6?:" \
+            | awk '{print $2}' >> "${RAW}" || true
+    done < "${ASN_FILE}"
+    echo "${LOG_PREFIX}   ASN resolution complete"
+else
+    echo "${LOG_PREFIX}   ERROR downloading ASN list, skipping"
+fi
+{% endfor %}
+
+# --- Cleanup and Split into v4/v6 ---
+# Remove comments, empty lines, whitespace, and deduplicate
+grep -vE '^\s*(#|$)' "${RAW}" 2>/dev/null | sed 's/\s//g' | sort -u > "${TMPDIR}/clean.txt" || true
+
+# Separate IPv4 and IPv6
+grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "${TMPDIR}/clean.txt" > "${COMBINED_V4}" 2>/dev/null || true
+grep -E ':' "${TMPDIR}/clean.txt" > "${COMBINED_V6}" 2>/dev/null || true
+
+TOTAL_V4=$(wc -l < "${COMBINED_V4}" 2>/dev/null || echo 0)
+TOTAL_V6=$(wc -l < "${COMBINED_V6}" 2>/dev/null || echo 0)
+
+echo "${LOG_PREFIX} Found: IPv4=${TOTAL_V4}, IPv6=${TOTAL_V6}"
+
+# --- Apply to nftables ---
+
+# Flush existing sets
+nft flush set inet filter blocked_v4 2>/dev/null || true
+nft flush set inet filter blocked_v6 2>/dev/null || true
+
+# Load IPv4 (in batches of 4000 chars)
+if [[ "${TOTAL_V4}" -gt 0 ]]; then
+    while IFS= read -r batch; do
+        nft add element inet filter blocked_v4 "{ ${batch} }" 2>/dev/null || true
+    done < <(paste -sd',' "${COMBINED_V4}" | fold -s -w 4000 | sed 's/,$//')
+    echo "${LOG_PREFIX} IPv4 blocklist loaded: ${TOTAL_V4} entries"
+fi
+
+# Load IPv6 (in batches)
+if [[ "${TOTAL_V6}" -gt 0 ]]; then
+    while IFS= read -r batch; do
+        nft add element inet filter blocked_v6 "{ ${batch} }" 2>/dev/null || true
+    done < <(paste -sd',' "${COMBINED_V6}" | fold -s -w 4000 | sed 's/,$//')
+    echo "${LOG_PREFIX} IPv6 blocklist loaded: ${TOTAL_V6} entries"
+fi
+
+echo "${LOG_PREFIX} $(date '+%Y-%m-%d %H:%M:%S') — Update complete (v4=${TOTAL_V4}, v6=${TOTAL_V6})"

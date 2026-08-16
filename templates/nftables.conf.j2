@@ -1,0 +1,71 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible — nftables firewall
+# =========================================
+
+flush ruleset
+
+table inet filter {
+
+    # Blocklists (populated by update-blocklists.sh)
+    set blocked_v4 {
+        type ipv4_addr
+        flags interval
+    }
+
+    set blocked_v6 {
+        type ipv6_addr
+        flags interval
+    }
+
+    chain input {
+        type filter hook input priority 0; policy drop;
+
+        # Established/related connections
+        ct state established,related accept
+
+        # Invalid packets
+        ct state invalid drop
+
+        # Loopback
+        iif "lo" accept
+
+        # Blocklist (ingress)
+        ip saddr @blocked_v4 counter drop
+        ip6 saddr @blocked_v6 counter drop
+
+        # SSH (with rate limit)
+        tcp dport {{ ssh_port }} ct state new limit rate 5/minute burst 10 packets accept
+
+        # HTTP / HTTPS (TCP)
+        tcp dport { 80, 443 } ct state new accept
+
+        # Extra ports from variables
+{% for item in extra_open_ports %}
+        {{ item.proto }} dport {{ item.port }} ct state new accept
+{% endfor %}
+
+        # Drop everything else
+        counter drop
+    }
+
+    chain forward {
+        type filter hook forward priority 0; policy drop;
+
+        # Established
+        ct state established,related accept
+
+        # Docker networks
+        iifname "docker*" accept
+        oifname "docker*" accept
+        iifname "br-*" accept
+        oifname "br-*" accept
+    }
+
+    chain output {
+        type filter hook output priority 0; policy accept;
+
+        # Blocklist (egress)
+        ip daddr @blocked_v4 counter drop
+        ip6 daddr @blocked_v6 counter drop
+    }
+}

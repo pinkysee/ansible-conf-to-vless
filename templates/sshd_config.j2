@@ -1,0 +1,48 @@
+# Managed by Ansible — SSH Hardening
+# =====================================
+
+Port {{ ssh_port }}
+Protocol 2
+AddressFamily any
+
+# --- Authentication ---
+PermitRootLogin no
+PubkeyAuthentication yes
+PasswordAuthentication no
+ChallengeResponseAuthentication no
+KbdInteractiveAuthentication no
+UsePAM yes
+
+# --- Restrictions ---
+AllowUsers {{ admin_user }}
+MaxAuthTries 3
+LoginGraceTime 30
+MaxSessions 5
+
+# --- Timeouts ---
+ClientAliveInterval 300
+ClientAliveCountMax 2
+
+# --- Forwarding ---
+AllowTcpForwarding yes
+AllowAgentForwarding no
+PermitTunnel no
+X11Forwarding no
+GatewayPorts no
+
+# --- Misc ---
+PrintMotd no
+PrintLastLog yes
+TCPKeepAlive yes
+Compression no
+UseDNS no
+
+# --- Logging ---
+SyslogFacility AUTH
+LogLevel VERBOSE
+
+# --- SFTP ---
+Subsystem sftp /usr/lib/openssh/sftp-server
+
+# --- Environment ---
+AcceptEnv LANG LC_*
